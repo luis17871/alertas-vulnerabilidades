@@ -9,6 +9,10 @@ on:
         description: "Solo enviar un mensaje de prueba al grupo"
         type: boolean
         default: false
+      ultimas:
+        description: "Prueba: enviar las ultimas N vulnerabilidades de CISA KEV (0 = ejecucion normal)"
+        type: number
+        default: 0
 
 permissions:
   contents: write
@@ -21,9 +25,9 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -42,10 +46,11 @@ jobs:
           NVD_MAX_AGE_DAYS: "30"
           TREND_LOOKUP: "1"
           SEND_TEST: ${{ inputs.prueba && '1' || '' }}
+          SEND_SAMPLE: ${{ inputs.ultimas || 0 }}
         run: python check_vulns.py
 
       - name: Guardar estado
-        if: ${{ !inputs.prueba }}
+        if: ${{ !inputs.prueba && !(inputs.ultimas > 0) }}
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"

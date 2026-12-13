@@ -916,11 +916,35 @@ def send_test():
     print("Mensaje de prueba enviado")
 
 
+def send_sample(n):
+    """Prueba: envia las ultimas n vulnerabilidades de CISA KEV con el formato
+    completo, sin leer ni guardar state.json."""
+    r = get(KEV_URL)
+    if r is None or r.status_code != 200:
+        sys.exit(f"KEV no disponible ({getattr(r, 'status_code', 'sin respuesta')})")
+    kev_index = {v["cveID"]: v for v in r.json().get("vulnerabilities", []) if v.get("cveID")}
+    recientes = sorted(kev_index.values(), key=lambda v: (v.get("dateAdded", ""), v["cveID"]), reverse=True)
+    elegidas = [v["cveID"] for v in recientes[:n]]
+    print(f"Prueba con las ultimas {len(elegidas)} de CISA KEV: {elegidas}")
+    mensajes = [f"🧪 <b>PRUEBA</b> - ultimas {len(elegidas)} vulnerabilidades agregadas a CISA KEV "
+                f"({now_utc().strftime('%Y-%m-%d %H:%M')} UTC). No se guarda estado."]
+    for cid in elegidas:
+        fuentes, info = validate(cid, kev_index, {})
+        print(f"  {cid}: {len(fuentes)} fuentes -> {fuentes}")
+        mensajes.append(build_message(cid, fuentes, info, get_mitigation(cid, info)))
+    send_telegram(mensajes)
+    print(f"Prueba enviada: {len(mensajes)} mensajes")
+
+
 def main():
     if not DRY_RUN and (not TOKEN or not CHAT_ID):
         sys.exit("Faltan TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID")
     if os.getenv("SEND_TEST", "") == "1":
         send_test()
+        return
+    sample = int(os.getenv("SEND_SAMPLE", "0") or 0)
+    if sample > 0:
+        send_sample(sample)
         return
 
     state = load_state()

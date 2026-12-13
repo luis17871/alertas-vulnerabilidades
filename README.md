@@ -205,6 +205,7 @@ Configuracion elegida: **mismo bot de Alertas 365, grupo nuevo** solo para vulne
 ### 5.3 Puesta en marcha
 
 1. **Prueba:** Actions > *Alertas de vulnerabilidades* > Run workflow > marcar **"Solo enviar un mensaje de prueba al grupo"**. Debe llegar el mensaje ✅ al grupo. (No guarda estado.)
+   - **Prueba con datos reales:** Run workflow > campo **"ultimas"** = `10`. Envia las ultimas 10 vulnerabilidades agregadas a CISA KEV con el formato completo (sin filtro de productos y sin guardar estado).
 2. **Primera ejecucion real:** Run workflow sin marcar la casilla.
    - Solo avisa lo agregado a CISA KEV en los ultimos 3 dias y lo publicado en NVD en las ultimas 24 h (evita inundar el grupo).
 3. Desde ahi corre sola cada hora (minuto 7).
@@ -222,6 +223,7 @@ Configuracion elegida: **mismo bot de Alertas 365, grupo nuevo** solo para vulne
 | `NVD_MAX_AGE_DAYS` | `30` | Antiguedad maxima de una CVE de NVD para alertarla |
 | `TREND_LOOKUP` | `1` | `0` = no consultar reglas de Trend Micro |
 | `KEYWORDS` | lista de la seccion 3.1 | Productos a filtrar (vacio = todos) |
+| `SEND_SAMPLE` | `0` | `N` = prueba: envia las ultimas N de CISA KEV y no guarda estado (input `ultimas` del workflow) |
 | `DRY_RUN` | — | `1` = imprime en consola, no envia a Telegram |
 
 Prueba local:
