@@ -30,7 +30,8 @@ Variables de entorno:
   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (obligatorias salvo DRY_RUN)
   NVD_API_KEY, GITHUB_TOKEN           (opcionales)
   MIN_CVSS (9.0) MIN_SOURCES (2) PENDING_DAYS (7) PATCH_WATCH_DAYS (45)
-  NVD_MAX_AGE_DAYS (30)  KEYWORDS (coma; vacio = todos)  DRY_RUN=1
+  NVD_MAX_AGE_DAYS (30)  DRY_RUN=1  SEND_SAMPLE (N = prueba con las ultimas N)
+  Solo se alerta lo que se maneja: Microsoft, Linux, Apple (macOS/iOS) y Android.
   TREND_LOOKUP (1 = consultar reglas de Trend Micro; 0 = desactivar)
 """
 import html
@@ -53,13 +54,6 @@ GHSA_URL = "https://api.github.com/advisories"
 MSRC_URL = "https://api.msrc.microsoft.com/sug/v2.0/en-US/affectedProduct"
 TREND_SEARCH_URL = "https://www.trendmicro.com/vinfo/us/threat-encyclopedia/search/{}"
 
-DEFAULT_KEYWORDS = (
-    "microsoft,windows,exchange,sharepoint,iis,.net,office,outlook,edge,azure,entra,"
-    "teams,fortinet,fortios,forticlient,fortigate,trend micro,apex one,vmware,vcenter,esxi,"
-    "manageengine,zoho,citrix,netscaler,apple,macos,ios,linux kernel,red hat,ubuntu,"
-    "openssl,openssh,elastic,kibana,grafana,chrome,cisco,palo alto,ivanti,veeam,oracle,"
-    "sql server,apache,tomcat,nginx,java,jenkins,gitlab,ansible,digicert"
-)
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
@@ -70,8 +64,6 @@ MIN_SOURCES = int(os.getenv("MIN_SOURCES", "2"))
 PENDING_DAYS = int(os.getenv("PENDING_DAYS", "7"))
 PATCH_WATCH_DAYS = int(os.getenv("PATCH_WATCH_DAYS", "45"))
 NVD_MAX_AGE_DAYS = int(os.getenv("NVD_MAX_AGE_DAYS", "30"))
-_kw = os.getenv("KEYWORDS", DEFAULT_KEYWORDS)
-KEYWORDS = [k.strip().lower() for k in _kw.split(",") if k.strip()]
 DRY_RUN = os.getenv("DRY_RUN", "") == "1"
 TREND_LOOKUP = os.getenv("TREND_LOOKUP", "1") != "0"
 
@@ -97,15 +89,61 @@ def save_state(state):
         json.dump(state, f, indent=2, ensure_ascii=False)
 
 
-# Palabra completa: "ios" no debe coincidir con "scenarios" ni "edge" con "knowledge".
-KW_RE = [re.compile(r"(?<![a-z0-9])" + re.escape(k) + r"(?![a-z0-9])") for k in KEYWORDS]
+# ================================================================ filtro de plataformas
+# Solo lo que se maneja: Microsoft (Windows, Windows Server, Office, Exchange...),
+# Linux, Apple (macOS / iOS / iPadOS) y Android. Se decide por fabricante/producto
+# (KEV y CPE de NVD), no por el texto libre, para no alertar productos de terceros
+# que solo "corren en Windows/Linux" (ej. FortiClient for Windows, Cisco IOS).
+LINUX_VENDORS = {
+    "linux": "",                        # Linux kernel
+    "redhat": "enterprise linux",
+    "red hat": "enterprise linux",
+    "canonical": "ubuntu",
+    "debian": "debian linux",
+    "suse": "linux enterprise",
+    "rockylinux": "", "almalinux": "", "centos": "", "oracle": "oracle linux",
+}
 
 
-def matches(text):
-    if not KEYWORDS:
-        return True
-    t = (text or "").lower().replace("_", " ")
-    return any(rx.search(t) for rx in KW_RE)
+def plataforma(vendor, product):
+    """'Microsoft' | 'Linux' | 'Apple' | 'Android' | None"""
+    v = (vendor or "").lower().replace("_", " ").strip()
+    p = (product or "").lower().replace("_", " ").strip()
+    if v == "microsoft":
+        return "Microsoft"
+    if v == "apple":
+        return "Apple"
+    if v == "android" or "android" in p:
+        return "Android"
+    if v in LINUX_VENDORS and LINUX_VENDORS[v] in p:
+        return "Linux"
+    return None
+
+
+# Respaldo cuando NVD aun no tiene CPE: patrones estrictos sobre la descripcion.
+DESC_RE = [re.compile(x) for x in (
+    r"\bmicrosoft\b", r"\bwindows server\b", r"\bwindows (?:1[01]|server)\b",
+    r"\bapple\b", r"\bmacos\b", r"\bipados\b", r"(?<!cisco )\bios\b(?! xe| xr)",
+    r"\bandroid\b", r"\blinux kernel\b", r"\bred hat enterprise linux\b", r"\bubuntu\b",
+)]
+
+
+def matches_kev(v):
+    return plataforma(v.get("vendorProject"), v.get("product")) is not None
+
+
+def matches_nvd(cve):
+    cpes = []
+    for conf in (cve or {}).get("configurations", []):
+        for node in conf.get("nodes", []):
+            for cm in node.get("cpeMatch", []):
+                f = cm.get("criteria", "").split(":")
+                if len(f) > 4:
+                    cpes.append((f[3], f[4]))
+    if cpes:
+        return any(plataforma(v, p) for v, p in cpes)
+    t = en_desc(cve).lower()
+    return any(rx.search(t) for rx in DESC_RE)
 
 
 def esc(s):
@@ -245,8 +283,7 @@ def detect_kev(state):
                 continue
             if added < now_utc() - timedelta(days=3):
                 continue
-        if matches(f"{v.get('vendorProject','')} {v.get('product','')} "
-                   f"{v.get('vulnerabilityName','')} {v.get('shortDescription','')}"):
+        if matches_kev(v):
             cands.append(cid)
     state["kev_seen"] = sorted(seen)
     return index, cands
@@ -291,7 +328,7 @@ def detect_nvd(state):
             continue
         if pub < limite:
             continue
-        if cvss_info(c)[0] >= MIN_CVSS and matches(en_desc(c) + " " + cpe_text(c)):
+        if cvss_info(c)[0] >= MIN_CVSS and matches_nvd(c):
             cands.append(cid)
     state["nvd_last_check"] = end.isoformat()
     return index, cands
@@ -923,10 +960,11 @@ def send_sample(n):
     if r is None or r.status_code != 200:
         sys.exit(f"KEV no disponible ({getattr(r, 'status_code', 'sin respuesta')})")
     kev_index = {v["cveID"]: v for v in r.json().get("vulnerabilities", []) if v.get("cveID")}
-    recientes = sorted(kev_index.values(), key=lambda v: (v.get("dateAdded", ""), v["cveID"]), reverse=True)
+    recientes = sorted((v for v in kev_index.values() if matches_kev(v)), key=lambda v: (v.get("dateAdded", ""), v["cveID"]), reverse=True)
     elegidas = [v["cveID"] for v in recientes[:n]]
-    print(f"Prueba con las ultimas {len(elegidas)} de CISA KEV: {elegidas}")
-    mensajes = [f"🧪 <b>PRUEBA</b> - ultimas {len(elegidas)} vulnerabilidades agregadas a CISA KEV "
+    print(f"Prueba con las ultimas {len(elegidas)} de CISA KEV (Microsoft/Linux/Apple/Android): {elegidas}")
+    mensajes = [f"🧪 <b>PRUEBA</b> - ultimas {len(elegidas)} vulnerabilidades de Microsoft, Linux, "
+                f"Apple (macOS/iOS) y Android agregadas a CISA KEV "
                 f"({now_utc().strftime('%Y-%m-%d %H:%M')} UTC). No se guarda estado."]
     for cid in elegidas:
         fuentes, info = validate(cid, kev_index, {})

@@ -49,8 +49,16 @@ alertas-vulnerabilidades/
 | CISA KEV | Vulnerabilidades con **explotacion activa confirmada** | `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` |
 | NIST NVD API 2.0 | CVE **modificadas** desde la ultima ejecucion, publicadas hace <= `NVD_MAX_AGE_DAYS` (30) dias y con **CVSS >= 9.0**. Usar la fecha de modificacion captura las CVE que NVD puntua dias despues de publicarlas | `https://services.nvd.nist.gov/rest/json/cves/2.0` |
 
-Filtro por tecnologia (`KEYWORDS`), valor por defecto:
-`microsoft, windows, exchange, sharepoint, iis, .net, office, outlook, edge, azure, entra, teams, fortinet, fortios, forticlient, fortigate, trend micro, apex one, vmware, vcenter, esxi, manageengine, zoho, citrix, netscaler, apple, macos, ios, linux kernel, red hat, ubuntu, openssl, openssh, elastic, kibana, grafana, chrome, cisco, palo alto, ivanti, veeam, oracle, sql server, apache, tomcat, nginx, java, jenkins, gitlab, ansible, digicert`
+Filtro de plataformas: **solo lo que se maneja**. Se decide por fabricante/producto (CISA KEV `vendorProject`/`product` y CPE de NVD), no por el texto de la descripcion, para no alertar productos de terceros que solo corren en esas plataformas (ej. *FortiClient for Windows*, *Cisco IOS*).
+
+| Plataforma | Que entra |
+|---|---|
+| Microsoft | Todo fabricante `microsoft`: Windows, Windows Server, Office, Exchange, SharePoint, Edge, .NET, SQL Server, Azure... |
+| Linux | Linux kernel, Red Hat Enterprise Linux, Ubuntu, Debian, SUSE Linux Enterprise, Rocky, Alma, CentOS, Oracle Linux |
+| Apple | Todo fabricante `apple`: macOS, iOS, iPadOS, Safari/WebKit |
+| Android | Fabricante `android` o producto Android (Google) |
+
+Si NVD aun no tiene CPE de una CVE, se usa la descripcion con patrones estrictos (ej. `Microsoft`, `Windows Server`, `Linux kernel`, `macOS`, `iOS` sin `Cisco IOS`, `Android`).
 
 ### 3.2 Validacion cruzada
 
@@ -205,7 +213,7 @@ Configuracion elegida: **mismo bot de Alertas 365, grupo nuevo** solo para vulne
 ### 5.3 Puesta en marcha
 
 1. **Prueba:** Actions > *Alertas de vulnerabilidades* > Run workflow > marcar **"Solo enviar un mensaje de prueba al grupo"**. Debe llegar el mensaje ✅ al grupo. (No guarda estado.)
-   - **Prueba con datos reales:** Run workflow > campo **"ultimas"** = `10`. Envia las ultimas 10 vulnerabilidades agregadas a CISA KEV con el formato completo (sin filtro de productos y sin guardar estado).
+   - **Prueba con datos reales:** Run workflow > campo **"ultimas"** = `10`. Envia las ultimas 10 vulnerabilidades de Microsoft, Linux, Apple y Android agregadas a CISA KEV con el formato completo (sin guardar estado).
 2. **Primera ejecucion real:** Run workflow sin marcar la casilla.
    - Solo avisa lo agregado a CISA KEV en los ultimos 3 dias y lo publicado en NVD en las ultimas 24 h (evita inundar el grupo).
 3. Desde ahi corre sola cada hora (minuto 7).
@@ -222,7 +230,6 @@ Configuracion elegida: **mismo bot de Alertas 365, grupo nuevo** solo para vulne
 | `PATCH_WATCH_DAYS` | `45` | Dias que se vigila una CVE sin parche |
 | `NVD_MAX_AGE_DAYS` | `30` | Antiguedad maxima de una CVE de NVD para alertarla |
 | `TREND_LOOKUP` | `1` | `0` = no consultar reglas de Trend Micro |
-| `KEYWORDS` | lista de la seccion 3.1 | Productos a filtrar (vacio = todos) |
 | `SEND_SAMPLE` | `0` | `N` = prueba: envia las ultimas N de CISA KEV y no guarda estado (input `ultimas` del workflow) |
 | `DRY_RUN` | — | `1` = imprime en consola, no envia a Telegram |
 
@@ -287,7 +294,7 @@ python tests/test_flujos.py
 
 - La API de MSRC es publica pero puede cambiar sin aviso; si falla, se usan las referencias `Patch` de NVD/CVE.org como respaldo.
 - NVD puede tardar dias en enriquecer CVE (CVSS, CPE, tags); por eso la deteccion de NVD depende del puntaje y la vigilancia de parche re-consulta en cada ejecucion.
-- El filtro por `KEYWORDS` es por palabra completa: puede perder productos no listados.
+- El filtro es por fabricante/producto: un producto de otro fabricante que corra en estas plataformas (ej. Chrome, Fortinet) no se alerta.
 - Trend Micro no tiene API publica de reglas: se lee la Threat Encyclopedia; si cambia el formato, la seccion indica que no se pudo consultar.
 - En Apex One no todas las reglas IPS de Deep Security estan disponibles (muchas son reglas de servidor); por eso el mensaje pide verificarla en la politica.
 - Sin `NVD_API_KEY` la ejecucion es lenta (NVD obliga a esperar 6 s entre consultas).
