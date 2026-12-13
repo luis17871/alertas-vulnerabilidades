@@ -31,7 +31,7 @@ Variables de entorno:
   NVD_API_KEY, GITHUB_TOKEN           (opcionales)
   MIN_CVSS (9.0) MIN_SOURCES (2) PENDING_DAYS (7) PATCH_WATCH_DAYS (45)
   NVD_MAX_AGE_DAYS (30)  DRY_RUN=1  SEND_SAMPLE (N = prueba con las ultimas N)
-  Solo se alerta lo que se maneja: Microsoft, Linux, Apple (macOS/iOS) y Android.
+  Solo se alerta lo que se maneja: Microsoft, Linux, Apple (macOS/iOS), Mosyle y Android.
   TREND_LOOKUP (1 = consultar reglas de Trend Micro; 0 = desactivar)
 """
 import html
@@ -90,7 +90,8 @@ def save_state(state):
 
 
 # ================================================================ filtro de plataformas
-# Solo lo que se maneja: Microsoft (Windows, Windows Server, Office, Exchange...),
+# Solo lo que se maneja: Microsoft (Windows, Windows Server, Office, Exchange,
+# Visual Studio... todo fabricante microsoft), Mosyle (MDM de Apple),
 # Linux, Apple (macOS / iOS / iPadOS) y Android. Se decide por fabricante/producto
 # (KEV y CPE de NVD), no por el texto libre, para no alertar productos de terceros
 # que solo "corren en Windows/Linux" (ej. FortiClient for Windows, Cisco IOS).
@@ -106,13 +107,15 @@ LINUX_VENDORS = {
 
 
 def plataforma(vendor, product):
-    """'Microsoft' | 'Linux' | 'Apple' | 'Android' | None"""
+    """'Microsoft' | 'Linux' | 'Apple' | 'Mosyle' | 'Android' | None"""
     v = (vendor or "").lower().replace("_", " ").strip()
     p = (product or "").lower().replace("_", " ").strip()
     if v == "microsoft":
         return "Microsoft"
     if v == "apple":
         return "Apple"
+    if v == "mosyle" or "mosyle" in p:
+        return "Mosyle"
     if v == "android" or "android" in p:
         return "Android"
     if v in LINUX_VENDORS and LINUX_VENDORS[v] in p:
@@ -124,7 +127,7 @@ def plataforma(vendor, product):
 DESC_RE = [re.compile(x) for x in (
     r"\bmicrosoft\b", r"\bwindows server\b", r"\bwindows (?:1[01]|server)\b",
     r"\bapple\b", r"\bmacos\b", r"\bipados\b", r"(?<!cisco )\bios\b(?! xe| xr)",
-    r"\bandroid\b", r"\blinux kernel\b", r"\bred hat enterprise linux\b", r"\bubuntu\b",
+    r"\bandroid\b", r"\bmosyle\b", r"\blinux kernel\b", r"\bred hat enterprise linux\b", r"\bubuntu\b",
 )]
 
 
@@ -962,9 +965,9 @@ def send_sample(n):
     kev_index = {v["cveID"]: v for v in r.json().get("vulnerabilities", []) if v.get("cveID")}
     recientes = sorted((v for v in kev_index.values() if matches_kev(v)), key=lambda v: (v.get("dateAdded", ""), v["cveID"]), reverse=True)
     elegidas = [v["cveID"] for v in recientes[:n]]
-    print(f"Prueba con las ultimas {len(elegidas)} de CISA KEV (Microsoft/Linux/Apple/Android): {elegidas}")
+    print(f"Prueba con las ultimas {len(elegidas)} de CISA KEV (Microsoft/Linux/Apple/Mosyle/Android): {elegidas}")
     mensajes = [f"🧪 <b>PRUEBA</b> - ultimas {len(elegidas)} vulnerabilidades de Microsoft, Linux, "
-                f"Apple (macOS/iOS) y Android agregadas a CISA KEV "
+                f"Apple (macOS/iOS), Mosyle y Android agregadas a CISA KEV "
                 f"({now_utc().strftime('%Y-%m-%d %H:%M')} UTC). No se guarda estado."]
     for cid in elegidas:
         fuentes, info = validate(cid, kev_index, {})

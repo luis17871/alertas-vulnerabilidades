@@ -53,9 +53,10 @@ Filtro de plataformas: **solo lo que se maneja**. Se decide por fabricante/produ
 
 | Plataforma | Que entra |
 |---|---|
-| Microsoft | Todo fabricante `microsoft`: Windows, Windows Server, Office, Exchange, SharePoint, Edge, .NET, SQL Server, Azure... |
+| Microsoft | Todo fabricante `microsoft`: Windows, Windows Server, Office, Exchange, SharePoint, Edge, Visual Studio, .NET, SQL Server, Azure, Teams... |
 | Linux | Linux kernel, Red Hat Enterprise Linux, Ubuntu, Debian, SUSE Linux Enterprise, Rocky, Alma, CentOS, Oracle Linux |
 | Apple | Todo fabricante `apple`: macOS, iOS, iPadOS, Safari/WebKit |
+| Mosyle | MDM de Apple (fabricante o producto `mosyle`) |
 | Android | Fabricante `android` o producto Android (Google) |
 
 Si NVD aun no tiene CPE de una CVE, se usa la descripcion con patrones estrictos (ej. `Microsoft`, `Windows Server`, `Linux kernel`, `macOS`, `iOS` sin `Cisco IOS`, `Android`).
@@ -213,7 +214,7 @@ Configuracion elegida: **mismo bot de Alertas 365, grupo nuevo** solo para vulne
 ### 5.3 Puesta en marcha
 
 1. **Prueba:** Actions > *Alertas de vulnerabilidades* > Run workflow > marcar **"Solo enviar un mensaje de prueba al grupo"**. Debe llegar el mensaje ✅ al grupo. (No guarda estado.)
-   - **Prueba con datos reales:** Run workflow > campo **"ultimas"** = `10`. Envia las ultimas 10 vulnerabilidades de Microsoft, Linux, Apple y Android agregadas a CISA KEV con el formato completo (sin guardar estado).
+   - **Prueba con datos reales:** Run workflow > campo **"ultimas"** = `10`. Envia las ultimas 10 vulnerabilidades de Microsoft, Linux, Apple, Mosyle y Android agregadas a CISA KEV con el formato completo (sin guardar estado).
 2. **Primera ejecucion real:** Run workflow sin marcar la casilla.
    - Solo avisa lo agregado a CISA KEV en los ultimos 3 dias y lo publicado en NVD en las ultimas 24 h (evita inundar el grupo).
 3. Desde ahi corre sola cada hora (minuto 7).
