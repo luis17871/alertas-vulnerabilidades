@@ -1,0 +1,55 @@
+name: Alertas de vulnerabilidades (CISA KEV + NVD)
+
+on:
+  schedule:
+    - cron: "7 * * * *"   # cada hora (minuto 7)
+  workflow_dispatch:
+    inputs:
+      prueba:
+        description: "Solo enviar un mensaje de prueba al grupo"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vuln-alerts
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install requests==2.32.3
+
+      - name: Revisar vulnerabilidades
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_VULN_CHAT_ID || secrets.TELEGRAM_CHAT_ID }}
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MIN_CVSS: "9.0"
+          MIN_SOURCES: "2"
+          PENDING_DAYS: "7"
+          PATCH_WATCH_DAYS: "45"
+          NVD_MAX_AGE_DAYS: "30"
+          TREND_LOOKUP: "1"
+          SEND_TEST: ${{ inputs.prueba && '1' || '' }}
+        run: python check_vulns.py
+
+      - name: Guardar estado
+        if: ${{ !inputs.prueba }}
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add state.json
+          git diff --cached --quiet || git commit -m "Actualiza state.json [skip ci]"
+          git pull --no-rebase --no-edit origin ${{ github.ref_name }}
+          git push
