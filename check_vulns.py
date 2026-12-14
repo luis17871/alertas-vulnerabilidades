@@ -68,6 +68,11 @@ PATCH_WATCH_DAYS = int(os.getenv("PATCH_WATCH_DAYS", "45"))
 NVD_MAX_AGE_DAYS = int(os.getenv("NVD_MAX_AGE_DAYS", "30"))
 DRY_RUN = os.getenv("DRY_RUN", "") == "1"
 TREND_LOOKUP = os.getenv("TREND_LOOKUP", "1") != "0"
+# Revision real cada ~2 horas (pedido de Luis, 14/12/2026, para no consumir
+# tokens/API de mas): el workflow despierta cada hora, pero la vuelta
+# intermedia se omite sin consultar ninguna fuente. El margen de 110 min
+# absorbe los retrasos del cron de GitHub para caer cerca de las 2 horas.
+REVISION_MIN_GAP_SEG = int(os.getenv("REVISION_MIN_GAP_SEG", str(110 * 60)))
 
 HTTP = requests.Session()
 HTTP.headers.update({"User-Agent": "alertas-vulnerabilidades/3.0"})
@@ -979,6 +984,15 @@ def send_sample(n):
     print(f"Prueba enviada: {len(mensajes)} mensajes")
 
 
+def revision_debida(state, now_epoch):
+    """True si ya toca revisar: pasaron ~2 horas desde la ultima revision."""
+    try:
+        last = int(state.get("last_check_epoch") or 0)
+    except (TypeError, ValueError):
+        last = 0
+    return now_epoch - last >= REVISION_MIN_GAP_SEG
+
+
 def main():
     if not DRY_RUN and (not TOKEN or not CHAT_ID):
         sys.exit("Faltan TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID")
@@ -991,6 +1005,12 @@ def main():
         return
 
     state = load_state()
+    # Cada ~2 horas; una ejecucion manual (workflow_dispatch) siempre revisa.
+    if os.getenv("GITHUB_EVENT_NAME", "") != "workflow_dispatch" and \
+            not revision_debida(state, int(time.time())):
+        print("Revision omitida: aun no pasan ~2 horas desde la anterior.")
+        return
+    state["last_check_epoch"] = int(time.time())
     errores = []
     kev_index, nvd_index, cands = {}, {}, []
 
