@@ -3,6 +3,10 @@
 Alertas de vulnerabilidades a Telegram, validadas y con forma de parcharlas.
 
 Deteccion (candidatas):
+  - Vecert Analyzer (@VECERTRadar en X): ataques/filtraciones relacionados
+    con Ecuador, desde data/vecert-ecuador.json (sin API/feed publico viable:
+    analyzer.vecert.io y vecert.io bloquean con Cloudflare y X exige login;
+    Tina actualiza el JSON con las publicaciones nuevas)
   - CISA KEV : vulnerabilidades con explotacion activa confirmada
   - NIST NVD : CVE recientes con CVSS >= MIN_CVSS (incluye las que NVD
                puntua dias despues de publicarlas)
@@ -55,6 +59,8 @@ EUVD_URL = "https://euvdservices.enisa.europa.eu/api/search"
 GHSA_URL = "https://api.github.com/advisories"
 MSRC_URL = "https://api.msrc.microsoft.com/sug/v2.0/en-US/affectedProduct"
 TREND_SEARCH_URL = "https://www.trendmicro.com/vinfo/us/threat-encyclopedia/search/{}"
+VECERT_FILE = os.environ.get("VECERT_FILE") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "data", "vecert-ecuador.json")
 
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
@@ -947,6 +953,67 @@ def build_nvd_messages(confirmadas):
     return [build_group_message(g) for g in grupos.values()]
 
 
+# ================================================================ Vecert Ecuador
+# Publicaciones de @VECERTRadar sobre Ecuador. Sin via automatica publica
+# estable (ver docstring): se leen de data/vecert-ecuador.json, que Tina
+# actualiza. Cada entrada: id (ID de la publicacion en X), fecha,
+# institucion, resumen, estado (tal como lo marca Vecert), actor, url.
+VECERT_EC_RE = re.compile(
+    r"ecuador|\.gob\.ec|guayaquil|quito|registro civil|senescyt|agrocalidad|"
+    r"iess|ant\b|agencia nacional de transito|fuerzas armadas|saludsa", re.I)
+
+
+def vecert_es_ecuador(pub):
+    texto = " ".join(str(pub.get(k) or "") for k in
+                     ("institucion", "resumen", "titulo", "texto", "url"))
+    return bool(VECERT_EC_RE.search(texto))
+
+
+def vecert_estado_es(estado):
+    e = (estado or "").lower()
+    if "confirm" in e and "unconfirm" not in e and "no confirm" not in e:
+        return "CONFIRMADO por Vecert (bajo investigacion)"
+    if "investig" in e:
+        return "bajo investigacion, no confirmado"
+    return "presunto / NO confirmado en la fuente, sin confirmacion oficial"
+
+
+def build_vecert_message(pub):
+    lines = ["\U0001F6A8 <b>ALERTA VECERT - ECUADOR</b>", "",
+             f"<b>{esc(pub.get('institucion') or 'Institucion ecuatoriana')}</b>"]
+    if pub.get("fecha"):
+        lines.append(f"<b>Fecha de la publicacion:</b> {esc(pub['fecha'])}")
+    if pub.get("resumen"):
+        lines.append(f"<b>Que se afirma:</b> {esc(cut(pub['resumen'], 500))}")
+    if pub.get("actor"):
+        lines.append(f"<b>Atribuido a:</b> {esc(pub['actor'])}")
+    lines.append(f"<b>Estado segun Vecert:</b> {esc(vecert_estado_es(pub.get('estado')))}")
+    lines.append("")
+    lines.append("Fuente: Vecert Analyzer (@VECERTRadar en X). "
+                 "Verificar con la institucion antes de actuar.")
+    if pub.get("url"):
+        lines.append(f"Publicacion: {esc(pub['url'])}")
+    return fit("\n".join(lines))
+
+
+def detect_vecert(state):
+    """Devuelve (mensajes, ids_nuevos). Deduplica por ID de publicacion."""
+    if not os.path.exists(VECERT_FILE):
+        return [], []
+    with open(VECERT_FILE, encoding="utf-8") as f:
+        data = json.load(f)
+    pubs = data.get("publicaciones", []) if isinstance(data, dict) else data
+    ya = set(state.get("vecert_alerted", []))
+    mensajes, nuevos = [], []
+    for pub in pubs:
+        pid = str(pub.get("id") or "").strip()
+        if not pid or pid in ya or not vecert_es_ecuador(pub):
+            continue
+        mensajes.append(build_vecert_message(pub))
+        nuevos.append(pid)
+    return mensajes, nuevos
+
+
 # ================================================================ main
 def send_test():
     """Mensaje de prueba para confirmar que el bot puede escribir en el grupo."""
@@ -1093,10 +1160,20 @@ def main():
         elif ahora - datetime.fromisoformat(desde) > timedelta(days=PATCH_WATCH_DAYS):
             sin_trend.pop(cid)
 
-    mensajes = mensajes_kev + mensajes_nvd + parches_nuevos + reglas_nuevas
+    mensajes_vecert, vecert_nuevos = [], []
+    try:
+        mensajes_vecert, vecert_nuevos = detect_vecert(state)
+        print(f"Vecert Ecuador: {len(vecert_nuevos)} publicaciones nuevas")
+    except Exception as e:
+        errores.append(f"Vecert: {e}")
+
+    mensajes = mensajes_kev + mensajes_nvd + parches_nuevos + reglas_nuevas + mensajes_vecert
     if mensajes:
         send_telegram(mensajes)
 
+    if vecert_nuevos:
+        state["vecert_alerted"] = sorted(
+            set(state.get("vecert_alerted", [])) | set(vecert_nuevos))[-1000:]
     state["alerted"] = sorted(alerted)[-10000:]
     state["pending"] = pending
     state["sin_parche"] = sin_parche
@@ -1105,10 +1182,11 @@ def main():
 
     print(f"CVE alertadas: {len(confirmadas)} en {len(mensajes_kev) + len(mensajes_nvd)} mensajes | Pendientes: {len(pending)} | "
           f"Descartadas sin confirmar: {len(descartadas)} | Sin parche en vigilancia: {len(sin_parche)} | "
-          f"Parches nuevos avisados: {len(parches_nuevos)} | Reglas Trend nuevas: {len(reglas_nuevas)}")
+          f"Parches nuevos avisados: {len(parches_nuevos)} | Reglas Trend nuevas: {len(reglas_nuevas)} | "
+          f"Vecert Ecuador nuevas: {len(vecert_nuevos)}")
     for e in errores:
         print("ERROR", e, file=sys.stderr)
-    if len(errores) == 2:
+    if len(errores) >= 3:
         sys.exit(1)
 
 
